@@ -1,4 +1,4 @@
-# Status (version 1.1.0.1, 13 Dec 2026)
+# Status (version 1.2.0.0, 13 Dec 2026)
 
 ## Target
 
@@ -9,7 +9,7 @@ Emby Server 4.10 (tested on 4.10.3.0). Built against `MediaBrowser.Server.Core` 
 netstandard2.0, reference only; Emby 4.10.3 runs it on its bundled .NET 6. One file,
 `Bingebase.Emby.dll`. Emby Premiere is not needed.
 
-Server contract version 1.
+Server contract version 2 (two-way sync; the server still accepts 1).
 
 ## Works
 
@@ -21,7 +21,7 @@ Server contract version 1.
   tvdb and imdb only, series ids plus season and episode for episodes), UTC times with
   milliseconds, pairing with re-link, the import in resumable batches, the heartbeat, token
   redaction.
-- 250 unit tests, all passing (`dotnet test tests/Core.Tests`).
+- 361 unit tests, all passing (`dotnet test tests/Core.Tests`).
 - Both plugin pages update by themselves while a code waits or an import runs, and say the result
   in plain words. Links the server sends reach the page only as absolute https addresses.
 - Tested end to end on Jellyfin 12.4 and Emby 4.10.3 against a local Bingebase: link through the
@@ -38,6 +38,42 @@ Server contract version 1.
 - Updates: with `"autoUpdate": true` in the installed version's meta.json, Jellyfin's "Update
   Plugins" task installed a newer version from the repository by itself; with false it did not.
   Every version is built with true.
+
+## Two-way sync (beta, Bingebase PRO)
+
+Run against the real Bingebase service with a test account, on Jellyfin 12.4 and Emby 4.10.3
+(macOS), each with a small library of 15 movies and 8 episodes:
+
+- The heartbeat's "not allowed" state and its link reach both plugin pages. With the server switch
+  on in that state, nothing runs ("not_allowed; nothing applied").
+- Once allowed: the dry run read the account's 1,541 watches and would mark 12 movies and 8
+  episodes, with the page's sentence and examples. Apply marked those 20 items on each server.
+- Nothing came back: no played or unplayed event was captured or sent after Apply or Undo, and
+  "Send plays to Bingebase" sent nothing ("20 marked by two-way sync not sent back").
+- A person's own mark after Apply is still sent: a movie marked played by hand on Jellyfin reached
+  Bingebase, and the Emby server's next pull marked it there, without sending it back.
+- Undo put back all 20 items on each server.
+- Apply and Undo pressed during a full library refresh waited for the scan, then finished with all
+  items marked and all put back.
+- A link revoked on Bingebase: the next heartbeat stopped two-way sync, deleted the catch-up list
+  and asked to link again; a new link starts with two-way sync off.
+- Emby shut down with two-way sync on: the entry point was disposed with no error after it, and
+  the next start-up did not report a catch-up cut off by a restart.
+
+Not proven yet:
+
+- A late echo (an event after the guard's window) on a real server, and the long write stall seen
+  once on a test server: unit tests only.
+- The Emby shutdown while an Apply is running (the test library was too small to catch one).
+- The "needs PRO" state from the real heartbeat.
+- Timing and memory on a small NAS or Raspberry Pi class machine, and on a real library of real
+  size and metadata.
+- A cancelled library read with a second run waiting on it, and a scan that never ends (the 2-hour
+  stop and the 15-minute retry): unit tests only.
+- The catch-up resumed after a restart during the first import on a real server.
+- Other server versions, and Linux, Windows or Docker.
+- Accepted limit: a restart inside the 10-minute Undo window can take one person's "unplayed" of
+  an item Undo just put back for Undo's own.
 
 ## Not tested yet
 
