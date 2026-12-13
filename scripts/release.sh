@@ -27,6 +27,7 @@ PREVIOUS="${1:-}"
 REPO="${RELEASE_REPO:?set RELEASE_REPO to <owner>/<name>, the repository the release is published in}"
 SOURCE_BASE="${RELEASE_SOURCE_BASE:-https://github.com/${REPO}/releases/download}"
 
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 ./scripts/build.sh
 
 VERSION=$(sed -n 's:.*<BingebasePluginVersion>\(.*\)</BingebasePluginVersion>.*:\1:p' Directory.Build.props)
@@ -37,7 +38,7 @@ cp artifacts/emby/Bingebase.Emby.dll "$OUT/"
 cp assets/bingebase.png "$OUT/"
 
 python3 -I - "$OUT" "$VERSION" "$SOURCE_BASE" "$PREVIOUS" <<'PY'
-import hashlib, json, re, sys, datetime
+import hashlib, json, os, re, sys, datetime
 
 out, version, source_base, previous = sys.argv[1:5]
 build = open("src/Jellyfin/build.yaml", encoding="utf-8").read()
@@ -63,7 +64,7 @@ entry = {
     "sourceUrl": source_base.rstrip("/") + "/v" + version + "/" + zip_name,
     # Jellyfin checks the zip it downloads against this MD5.
     "checksum": hashlib.md5(data).hexdigest(),
-    "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "timestamp": datetime.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
 }
 
 versions = []
@@ -89,6 +90,26 @@ manifest = [{
 with open(out + "/manifest.json", "w", encoding="utf-8") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")
+
+# Nothing that ships may name the machine it was built on: no home folder in any file, inside the
+# zip included, in ASCII / UTF-8 or in UTF-16 (the encoding of .NET string literals).
+import io, zipfile
+# A home or temp folder at the start of a path; "/Bingebase/Users/{userId}" (an API route) is not one.
+pattern = re.compile(r"(?<![A-Za-z0-9_.-])(?:/Users/|/home/|/private/var/|/tmp/)(?!\{)|[A-Za-z]:\\Users\\", re.I)
+def leaks(name, blob):
+    texts = [blob.decode("latin-1"), blob.decode("utf-16-le", "replace"), blob[1:].decode("utf-16-le", "replace")]
+    found = sorted({m.group(0) for t in texts for m in pattern.finditer(t)})
+    return [name + ": " + f for f in found]
+problems = []
+for name in (zip_name, "manifest.json", "Bingebase.Emby.dll", "bingebase.png"):
+    blob = open(out + "/" + name, "rb").read()
+    problems += leaks(name, blob)
+    if name == zip_name:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            for member in zf.namelist():
+                problems += leaks(name + "/" + member, zf.read(member))
+if problems:
+    sys.exit("a release file holds a local path:\n  " + "\n  ".join(problems))
 
 with open(out + "/SHA256SUMS", "w", encoding="utf-8") as f:
     for name in (zip_name, "manifest.json", "Bingebase.Emby.dll", "bingebase.png"):

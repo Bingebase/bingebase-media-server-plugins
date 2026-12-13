@@ -6,6 +6,13 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
+    <!--
+      Reproducible and path-free output: the source root is mapped to /_/ in everything the
+      compiler writes (ContinuousIntegrationBuild, PathMap), so no folder of the machine that
+      built a file ends up inside it. scripts/release.sh checks this on every release file.
+    -->
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))=/_/</PathMap>
     <Authors>Bingebase</Authors>
     <Company>Bingebase</Company>
     <Product>Bingebase media server plugins</Product>
@@ -23,5 +30,10 @@
       templates use). A plugin built on it loads in Emby Server 4.9 and 4.10 (tested on 4.10.3.0).
     -->
     <EmbyPackageVersion>4.9.1.90</EmbyPackageVersion>
+  </PropertyGroup>
+  <!-- Release builds carry no debug information: no .pdb, and no path to one inside the DLL. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 </Project>

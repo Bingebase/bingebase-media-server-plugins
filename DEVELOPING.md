@@ -114,6 +114,18 @@ because its play came from Bingebase.
    picture, from `assets/bingebase.png`) and `SHA256SUMS`.
 3. Tag `v<version>` and attach the five files to the GitHub release of that tag.
 
+The release files hold nothing of the machine that built them:
+
+- Release builds carry no debug information (no `.pdb`, and no path to one in the DLL), and the
+  compiler maps the source folder to `/_/` (`Directory.Build.props`).
+- Every date written (`meta.json`, the zip's entries, the manifest's time) is the last commit's
+  (`SOURCE_DATE_EPOCH`). The zip's entries have mode 644 and no extra fields, so two builds of one
+  commit give the same files.
+- `scripts/release.sh` stops if any release file, the zip's contents included, holds a home or temp
+  folder path (`/Users/`, `/home/`, `C:\Users\`, `/private/var/`, `/tmp/`) in ASCII or UTF-16.
+- The DLLs' informational version carries the commit id of the build (`1.2.0.0+<commit>`), so
+  release from a commit that is published.
+
 Jellyfin servers read `https://bingebase.com/jellyfin/manifest.json` and Emby users download
 `https://bingebase.com/emby/Bingebase.Emby.dll`; the Bingebase website redirects both to the files
 of the latest release, so a release changes nothing there. A version's zip must never be replaced

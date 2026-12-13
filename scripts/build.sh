@@ -13,6 +13,10 @@ TARGET_ABI=$(sed -n 's/^targetAbi: "\(.*\)"/\1/p' src/Jellyfin/build.yaml)
 GUID=$(sed -n 's/^guid: "\(.*\)"/\1/p' src/Jellyfin/build.yaml)
 CHANGELOG=$(sed -n 's/^changelog: "\(.*\)"/\1/p' src/Jellyfin/build.yaml)
 OUT="artifacts/jellyfin/Bingebase_${VERSION}"
+# One date for everything the build writes (meta.json, the zip's entries): the last commit's, so
+# two builds of one commit give the same zip, and no build machine's clock or time zone shows.
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
+BUILD_DATE=$(python3 -I -c 'import datetime, os; print(datetime.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"))')
 
 "$DOTNET" build src/Jellyfin/Bingebase.Jellyfin.csproj -c Release -nologo -v quiet
 rm -rf "$OUT" && mkdir -p "$OUT"
@@ -29,7 +33,7 @@ cat > "$OUT/meta.json" <<JSON
   "overview": "Adds your plays to your Bingebase account",
   "owner": "Bingebase",
   "targetAbi": "${TARGET_ABI}",
-  "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)",
+  "timestamp": "${BUILD_DATE}",
   "version": "${VERSION}",
   "status": "Active",
   "autoUpdate": true,
@@ -37,7 +41,20 @@ cat > "$OUT/meta.json" <<JSON
   "assemblies": ["Bingebase.Jellyfin.dll"]
 }
 JSON
-(cd "artifacts/jellyfin" && rm -f "bingebase_${VERSION}.zip" && cd "Bingebase_${VERSION}" && zip -q -X "../bingebase_${VERSION}.zip" Bingebase.Jellyfin.dll meta.json)
+# The zip holds the two files only, each with the build date, mode 644 and no owner, extra fields
+# or other attributes of the machine that built it.
+python3 -I - "$OUT" "artifacts/jellyfin/bingebase_${VERSION}.zip" <<'PY'
+import datetime, os, sys, zipfile
+folder, target = sys.argv[1:3]
+when = datetime.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]), datetime.timezone.utc).timetuple()[:6]
+with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+    for name in ("Bingebase.Jellyfin.dll", "meta.json"):
+        info = zipfile.ZipInfo(name, date_time=when)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.create_system = 3
+        info.external_attr = 0o100644 << 16
+        zf.writestr(info, open(os.path.join(folder, name), "rb").read())
+PY
 echo "Built $OUT"
 echo "Zip artifacts/jellyfin/bingebase_${VERSION}.zip md5 $(md5 -q "artifacts/jellyfin/bingebase_${VERSION}.zip" 2>/dev/null || md5sum "artifacts/jellyfin/bingebase_${VERSION}.zip" | cut -d' ' -f1)"
 
