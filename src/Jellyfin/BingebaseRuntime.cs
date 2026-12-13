@@ -65,10 +65,34 @@ namespace Bingebase.Jellyfin
             // Revoked on Bingebase (the next heartbeat or send learns it): the list of played ids goes too.
             Links.LinkLost += CatchUpLists.Forget;
             ImportSource = new JellyfinImportSource(libraryManager, userManager, userDataManager, CatchUpLists);
+            // The catch-up and the first import leave out what two-way sync marked and nobody touched since
+            // (its play came from Bingebase). TwoWay is set below, before any import can run.
             // Version 1.0's catch-up read nothing (see JellyfinImportSource): the first catch-up after the
             // upgrade reads the last 30 days once; what Bingebase has already is counted, not added again.
-            Imports = new ImportCoordinator(Api, Links, ImportSource, Outbox, Sender, SystemClock.Instance, _log, Errors, IsSyncPaused, FirstCatchUpWindow);
-            Pairing.Linked += user => StartImport(user);
+            Imports = new ImportCoordinator(Api, Links, ImportSource, Outbox, Sender, SystemClock.Instance, _log, Errors, IsSyncPaused, (user, item) => TwoWay?.IsOwnImportItem(user, item) == true, FirstCatchUpWindow);
+            TwoWay = new TwoWayService(
+                Api,
+                Links,
+                new TwoWayStore(DataFolder, SystemClock.Instance, _log),
+                new TwoWayJournal(DataFolder, SystemClock.Instance, _log),
+                new JellyfinTwoWayHost(libraryManager, userManager, userDataManager),
+                new OwnWrites(SystemClock.Instance),
+                Outbox,
+                SystemClock.Instance,
+                _log,
+                Errors,
+                null,
+                IsSyncPaused);
+            // A new run then reads the library again instead of joining an index read before the change.
+            _libraryManager.ItemAdded += OnLibraryChanged;
+            _libraryManager.ItemUpdated += OnLibraryChanged;
+            _libraryManager.ItemRemoved += OnLibraryChanged;
+            Pairing.Linked += user =>
+            {
+                // A pairing always leaves two-way sync off for this user (it never turns it on).
+                TwoWay.OnLinked(user);
+                StartImport(user);
+            };
         }
 
         public string DataFolder { get; }
@@ -101,6 +125,8 @@ namespace Bingebase.Jellyfin
 
         public ImportCoordinator Imports { get; }
 
+        public TwoWayService TwoWay { get; }
+
         public ICoreLogger Log => _log;
 
         public static bool IsSyncPaused() => Plugin.Instance?.Configuration.PauseSync ?? false;
@@ -112,7 +138,20 @@ namespace Bingebase.Jellyfin
 
         public void Dispose()
         {
+            _libraryManager.ItemAdded -= OnLibraryChanged;
+            _libraryManager.ItemUpdated -= OnLibraryChanged;
+            _libraryManager.ItemRemoved -= OnLibraryChanged;
+            TwoWay.Dispose();
             _http.Dispose();
+        }
+
+        private void OnLibraryChanged(object? sender, ItemChangeEventArgs e)
+        {
+            var item = e.Item;
+            if (item is MediaBrowser.Controller.Entities.Movies.Movie || item is MediaBrowser.Controller.Entities.TV.Episode || item is MediaBrowser.Controller.Entities.TV.Series)
+            {
+                TwoWay.LibraryChanged();
+            }
         }
 
         private int? CountLibrary()

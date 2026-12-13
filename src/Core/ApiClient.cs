@@ -211,6 +211,18 @@ namespace Bingebase.MediaServers.Core
             return (response, response.IsSuccess ? Wire.ParseLink(JsonRead.Obj(response.Body, "link")) : null);
         }
 
+        // ---- Section 8a: changes (two-way sync) -------------------------------------------------------
+
+        /// <summary>
+        /// GET /changes. A 200 carries a state (ok, needs_pro, not_allowed); a 404 means two-way
+        /// sync does not exist for the account (FeatureOff); 401, 429 and the rest as everywhere.
+        /// </summary>
+        public async Task<(ApiResponse Response, ChangesAnswer? Answer)> GetChangesAsync(string token, string? cursor, int limit, CancellationToken cancellationToken)
+        {
+            var response = await SendAsync(HttpMethod.Get, Wire.ChangesQuery(cursor, limit), token, null, cancellationToken).ConfigureAwait(false);
+            return (response, response.IsSuccess ? Wire.ParseChanges(response.Body) : null);
+        }
+
         public Task<ApiResponse> UnlinkAsync(string token, CancellationToken cancellationToken)
         {
             return SendAsync(HttpMethod.Delete, Wire.LinkPath, token, null, cancellationToken);

@@ -130,10 +130,10 @@ namespace Bingebase.MediaServers.Core
         private readonly Func<bool> _isPaused;
         private int _resumed;
 
-        /// <param name="firstCatchUpWindow">How far back the first catch-up after an upgrade reads, once (see <see cref="ImportRunner"/>).</param>
-        public ImportCoordinator(BingebaseApiClient api, LinkStore links, IImportSource source, Outbox outbox, OutboxSender sender, IClock? clock = null, ICoreLogger? log = null, RecentErrors? errors = null, Func<bool>? isPaused = null, TimeSpan? firstCatchUpWindow = null)
+        /// <param name="fromBingebase">Two-way sync's check (<see cref="TwoWayService.IsOwnImportItem"/>): items it says came from Bingebase are not sent.</param>
+        public ImportCoordinator(BingebaseApiClient api, LinkStore links, IImportSource source, Outbox outbox, OutboxSender sender, IClock? clock = null, ICoreLogger? log = null, RecentErrors? errors = null, Func<bool>? isPaused = null, Func<string, MediaItem, bool>? fromBingebase = null, TimeSpan? firstCatchUpWindow = null)
             : this(
-                (user, ct) => new ImportRunner(api, links, source, outbox, clock, log, errors, firstCatchUpWindow: firstCatchUpWindow).RunAsync(user, ct),
+                (user, ct) => new ImportRunner(api, links, source, outbox, clock, log, errors, fromBingebase: fromBingebase, firstCatchUpWindow: firstCatchUpWindow).RunAsync(user, ct),
                 ct => sender.FlushAsync(true, ct),
                 links,
                 clock,
@@ -259,7 +259,8 @@ namespace Bingebase.MediaServers.Core
                 _log.Info("Bingebase import for server user " + user + ": " + result.Outcome
                     + (result.Reason != null ? " (" + result.Reason + ")" : string.Empty)
                     + ", " + result.ItemsSent + " items sent, " + result.Imported + " imported, " + result.Skipped + " already counted, "
-                    + result.Unmatched + " not matched, " + (result.ItemsNotSendable + result.Invalid) + " without ids, " + result.ItemsFailed + " failed on the server");
+                    + result.Unmatched + " not matched, " + (result.ItemsNotSendable + result.Invalid) + " without ids, " + result.ItemsFailed + " failed on the server"
+                    + (result.ItemsFromBingebase > 0 ? ", " + result.ItemsFromBingebase + " marked by two-way sync not sent back" : string.Empty));
                 return result;
             }
             finally

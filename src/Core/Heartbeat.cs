@@ -97,6 +97,8 @@ namespace Bingebase.MediaServers.Core
                             l.ServerPaused = answer.Link.Paused;
                             l.LastError = answer.Link.LastError;
                             l.AccountDisplayName = answer.Link.AccountDisplayName ?? l.AccountDisplayName;
+                            l.TwoWay = answer.Link.TwoWay;
+                            l.TwoWayUrl = answer.Link.TwoWayUrl;
                         }
                     });
                     if (answer != null)

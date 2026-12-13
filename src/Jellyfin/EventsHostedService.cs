@@ -55,6 +55,8 @@ namespace Bingebase.Jellyfin
             _sessionManager.PlaybackStopped -= OnPlaybackStopped;
             _userDataManager.UserDataSaved -= OnUserDataSaved;
             _timer?.Change(Timeout.Infinite, Timeout.Infinite);
+            // Server shutdown: a two-way run stops after its current write; its cursor and journal are saved.
+            _runtime.TwoWay.Dispose();
             return Task.CompletedTask;
         }
 
@@ -108,6 +110,15 @@ namespace Bingebase.Jellyfin
         {
             try
             {
+                if (e.Item != null
+                    && e.SaveReason == UserDataSaveReason.TogglePlayed
+                    && _runtime.TwoWay.IsEcho(e.UserId.ToString("N"), e.Item.Id.ToString("N"), JellyfinTwoWayHost.State(e.UserData)))
+                {
+                    // The plugin's own two-way write or Undo coming back (inline as it saves, or later): never sent back as a mark.
+                    _runtime.Log.Debug(LogLines.OwnWriteEcho(e.UserId.ToString("N"), e.Item.Id.ToString("N")));
+                    return;
+                }
+
                 if (!JellyfinItems.IsSupported(e.Item) || e.UserData == null)
                 {
                     return;
@@ -128,7 +139,7 @@ namespace Bingebase.Jellyfin
                         return;
                 }
 
-                var item = JellyfinItems.ToMediaItem(e.Item, e.UserData);
+                var item = JellyfinItems.ToMediaItem(e.Item!, e.UserData);
                 _runtime.Capture.Mark(e.UserId.ToString("N"), item, type);
             }
             catch (Exception ex)
@@ -157,6 +168,8 @@ namespace Bingebase.Jellyfin
                     await _runtime.Sender.FlushAsync(false, CancellationToken.None).ConfigureAwait(false);
                     await _runtime.Heartbeat.SendDueAsync(false, CancellationToken.None).ConfigureAwait(false);
                     await _runtime.Pairing.RetryRetiredAsync(CancellationToken.None).ConfigureAwait(false);
+                    // Two-way sync: pulls that are due (every poll_after, and after each heartbeat) start in the background.
+                    _runtime.TwoWay.Tick();
                 }
                 catch (Exception ex)
                 {

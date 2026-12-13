@@ -46,7 +46,70 @@
                 var timer = null;
 
                 function api(method, path) {
-                    return ApiClient.ajax({ type: method, url: ApiClient.getUrl('Bingebase/' + path), dataType: method === 'DELETE' || path.indexOf('/Import') > 0 ? undefined : 'json' });
+                    var noBody = method === 'DELETE' || path.indexOf('/Import') > 0 || path.indexOf('/TwoWay/') > 0;
+                    return ApiClient.ajax({ type: method, url: ApiClient.getUrl('Bingebase/' + path), dataType: noBody ? undefined : 'json' });
+                }
+
+                function when(iso) {
+                    var d = iso ? new Date(iso) : null;
+                    return d && !isNaN(d.getTime()) ? d.toLocaleString() : '';
+                }
+
+                function day(iso) {
+                    var d = iso ? new Date(iso) : null;
+                    return d && !isNaN(d.getTime()) ? d.toLocaleDateString() : '';
+                }
+
+                // Two-way sync for one user. The plugin decides the words (shared with the Emby page).
+                // Users with a two-way request in flight: their Apply, Cancel and Undo stay disabled, even when
+                // the page redraws before the answer (the plugin refuses a second Apply or Undo with 409 anyway).
+                var inFlight = {};
+
+                function twoWay(status, user) {
+                    var t = user.twoWay;
+                    var dis = inFlight[user.id] ? ' disabled' : '';
+                    if (!t || !t.visible) { return ''; }
+                    var html = '<div class="bbTwoWay" style="margin-top:.8em;padding-top:.6em;border-top:1px solid rgba(128,128,128,.3);">'
+                        + '<div class="listItemBodyText"><strong>Two-way sync</strong></div>';
+                    if (t.switchShown) {
+                        html += '<label style="display:flex;align-items:center;gap:.5em;margin:.4em 0;cursor:pointer;">'
+                            + '<input type="checkbox" class="bbTwoWaySwitch"' + (t.enabled ? ' checked' : '') + ' style="width:1.2em;height:1.2em;" />'
+                            + '<span>' + esc(status.twoWaySwitchLabel) + '</span></label>'
+                            + '<div class="fieldDescription">' + esc(status.twoWaySwitchHelp) + '</div>';
+                    }
+                    if (t.stateText) {
+                        html += '<div class="listItemBodyText secondary bbTwoWayState" style="margin-top:.4em;">' + esc(t.stateText)
+                            + (t.stateUrl ? ' <a href="' + esc(t.stateUrl) + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">' + esc(t.stateUrlText) + '</a>' : '') + '</div>';
+                    }
+                    if (t.statusText) {
+                        html += '<div class="listItemBodyText secondary bbTwoWayStatus" style="margin-top:.4em;">' + esc(t.statusText) + '</div>';
+                    }
+                    if (t.sample && t.sample.length) {
+                        html += '<div class="listItemBodyText secondary bbTwoWaySample">For example: ' + t.sample.map(esc).join(', ') + '.</div>';
+                    }
+                    if (t.canApply || t.canCancel) {
+                        html += '<div style="margin-top:.4em;">'
+                            + (t.canApply ? '<button is="emby-button" type="button" class="raised button-submit emby-button bbTwoWayApply"' + dis + '>Apply</button>' : '')
+                            + (t.canCancel ? '<button is="emby-button" type="button" class="raised emby-button bbTwoWayCancel"' + dis + '>Cancel</button>' : '')
+                            + '</div>';
+                    }
+                    if (t.lastSyncAt) {
+                        html += '<div class="listItemBodyText secondary bbTwoWayLast">Last sync ' + esc(when(t.lastSyncAt)) + ': ' + esc(t.lastSyncText) + '</div>';
+                    }
+                    if (t.problem) {
+                        html += '<div class="listItemBodyText secondary bbTwoWayProblem">' + esc(t.problem) + '</div>';
+                    }
+                    if (t.undoText) {
+                        html += '<div class="listItemBodyText secondary bbTwoWayUndoText" style="margin-top:.4em;">' + esc(t.undoText)
+                            + (t.undoUntil ? ' Available until ' + esc(day(t.undoUntil)) + '.' : '') + '</div>';
+                    }
+                    if (t.canUndo) {
+                        html += '<button is="emby-button" type="button" class="raised emby-button bbTwoWayUndo"' + dis + '>Undo the first sync</button>';
+                    }
+                    if (t.undoResult) {
+                        html += '<div class="listItemBodyText secondary bbTwoWayUndoResult">' + esc(t.undoResult) + '</div>';
+                    }
+                    return html + '</div>';
                 }
 
                 // Text and attribute values: innerHTML escapes & < >, the quotes are escaped here (a link
@@ -63,7 +126,7 @@
                 }
 
                 function busy(status) {
-                    return status.users.some(function (user) { return user.importRunning || user.pairing === 'WaitingForApproval'; });
+                    return status.users.some(function (user) { return user.importRunning || user.pairing === 'WaitingForApproval' || (user.twoWay && user.twoWay.busy); });
                 }
 
                 function render(page, status) {
@@ -85,7 +148,7 @@
                             html += '<div class="listItemBodyText secondary bbCode">Code <strong style="font-size:1.4em;letter-spacing:.15em;">' + esc(user.userCode) + '</strong>'
                                 + ': go to <a href="' + esc(url) + '" class="button-link" style="color:inherit;text-decoration:underline;" target="_blank" rel="noopener">' + esc(user.verificationUrl) + '</a> signed in to your Bingebase account and allow it.</div>';
                         }
-                        html += '</div>';
+                        html += twoWay(status, user) + '</div>';
                         if (user.linked) {
                             html += '<button is="emby-button" type="button" class="raised emby-button bbImport">Send plays now</button>'
                                 + '<button is="emby-button" type="button" class="raised emby-button bbUnlink">Unlink</button>';
@@ -122,19 +185,42 @@
                     clearTimeout(timer);
                 });
 
+                document.querySelector('#bbUsers').addEventListener('change', function (e) {
+                    var page = document.querySelector('#BingebaseConfigPage');
+                    var row = e.target.closest('[data-user]');
+                    if (!row || !e.target.classList.contains('bbTwoWaySwitch')) { return; }
+                    e.target.disabled = true;
+                    var path = 'Users/' + row.getAttribute('data-user') + '/TwoWay/' + (e.target.checked ? 'On' : 'Off');
+                    api('POST', path).then(function () { return refresh(page); }, function () { return refresh(page); });
+                });
+
                 document.querySelector('#bbUsers').addEventListener('click', function (e) {
                     var page = document.querySelector('#BingebaseConfigPage');
                     var button = e.target.closest('button');
                     var row = e.target.closest('[data-user]');
                     if (!button || !row) { return; }
                     var userId = row.getAttribute('data-user');
-                    var action = button.classList.contains('bbLink') ? api('POST', 'Users/' + userId + '/Link')
+                    if (button.classList.contains('bbTwoWayUndo') && !button.getAttribute('data-sure')) {
+                        // Asks once more in place: Undo marks items unplayed again.
+                        button.setAttribute('data-sure', '1');
+                        button.textContent = 'Press again to undo';
+                        setTimeout(function () { if (button.isConnected) { button.removeAttribute('data-sure'); button.textContent = 'Undo the first sync'; } }, 6000);
+                        return;
+                    }
+                    var twoWayAction = button.classList.contains('bbTwoWayApply') || button.classList.contains('bbTwoWayCancel') || button.classList.contains('bbTwoWayUndo');
+                    if (twoWayAction && inFlight[userId]) { return; }
+                    button.disabled = true;
+                    if (twoWayAction) { inFlight[userId] = true; }
+                    var action = button.classList.contains('bbTwoWayApply') ? api('POST', 'Users/' + userId + '/TwoWay/Apply')
+                        : button.classList.contains('bbTwoWayCancel') ? api('POST', 'Users/' + userId + '/TwoWay/Cancel')
+                        : button.classList.contains('bbTwoWayUndo') ? api('POST', 'Users/' + userId + '/TwoWay/Undo')
+                        : button.classList.contains('bbLink') ? api('POST', 'Users/' + userId + '/Link')
                         : button.classList.contains('bbUnlink') ? api('DELETE', 'Users/' + userId + '/Link')
                         : button.classList.contains('bbImport') ? api('POST', 'Users/' + userId + '/Import')
                         : null;
                     if (action) {
-                        button.disabled = true;
-                        action.then(function () { return refresh(page); }, function () { return refresh(page); });
+                        var done = function () { delete inFlight[userId]; return refresh(page); };
+                        action.then(done, done);
                     }
                 });
 

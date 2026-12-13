@@ -16,7 +16,7 @@ public sealed class FakeClock : IClock
 }
 
 /// <summary>One request as the fake server saw it.</summary>
-public sealed record SeenRequest(HttpMethod Method, string Path, string? Authorization, string? Body, IReadOnlyDictionary<string, string> Headers)
+public sealed record SeenRequest(HttpMethod Method, string Path, string? Authorization, string? Body, IReadOnlyDictionary<string, string> Headers, string Query = "")
 {
     public Dictionary<string, object?> Json => (Core.Json.Parse(Body ?? "{}") as Dictionary<string, object?>)!;
 }
@@ -52,7 +52,7 @@ public sealed class FakeServer : HttpMessageHandler
     {
         var body = request.Content == null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
         var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(" ", h.Value), StringComparer.OrdinalIgnoreCase);
-        var seen = new SeenRequest(request.Method, request.RequestUri!.AbsolutePath, request.Headers.Authorization?.ToString(), body, headers);
+        var seen = new SeenRequest(request.Method, request.RequestUri!.AbsolutePath, request.Headers.Authorization?.ToString(), body, headers, request.RequestUri!.Query);
         Requests.Enqueue(seen);
         return _answer(seen);
     }

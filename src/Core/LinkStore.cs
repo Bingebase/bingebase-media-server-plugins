@@ -62,6 +62,15 @@ namespace Bingebase.MediaServers.Core
 
         public string? LastError { get; set; }
 
+        /// <summary>
+        /// Two-way sync for this link as the server last said it (heartbeat, GET /link, GET /changes):
+        /// ok, needs_pro, not_allowed or off. Off until the server says otherwise (a missing key is off).
+        /// </summary>
+        public string TwoWay { get; set; } = Wire.TwoWayOff;
+
+        /// <summary>The page link the heartbeat sent with a blocked state (PRO, or where to allow it). Null when none.</summary>
+        public string? TwoWayUrl { get; set; }
+
         /// <summary>How the last import or catch-up run ended, for the plugin page. Null before the first run.</summary>
         public ImportSummary? LastImport { get; set; }
 
@@ -260,6 +269,10 @@ namespace Bingebase.MediaServers.Core
                 link.PairedAtUtc = _clock.UtcNow;
                 link.Problem = null;
                 link.LastError = null;
+                // The server switches two-way sync off after every pairing; the next heartbeat (due at once) says where it stands.
+                link.TwoWay = Wire.TwoWayOff;
+                link.TwoWayUrl = null;
+                link.LastHeartbeatAtUtc = null;
                 Save();
             }
 
@@ -269,7 +282,7 @@ namespace Bingebase.MediaServers.Core
 
         /// <summary>
         /// A link stopped on the server side (revoked, or its token no longer valid), whichever call
-        /// learned it: the heartbeat, a send or an import. Raised after the change is saved.
+        /// learned it: the heartbeat, a send, an import or a pull. Raised after the change is saved.
         /// </summary>
         public event Action<string>? LinkLost;
 
@@ -408,6 +421,8 @@ namespace Bingebase.MediaServers.Core
                         LastHeartbeatAtUtc = UtcTime.ParseWire(JsonRead.Str(map, "last_heartbeat_at")),
                         ServerPaused = JsonRead.Bool(map, "server_paused") ?? false,
                         LastError = JsonRead.Str(map, "last_error"),
+                        TwoWay = Wire.TwoWayState(JsonRead.Str(map, "two_way")),
+                        TwoWayUrl = JsonRead.Str(map, "two_way_url"),
                         LastImport = ImportSummary.FromJson(JsonRead.Obj(map, "last_import"))
                     };
                 }
@@ -448,6 +463,8 @@ namespace Bingebase.MediaServers.Core
                     ["last_heartbeat_at"] = Time(link.LastHeartbeatAtUtc),
                     ["server_paused"] = link.ServerPaused,
                     ["last_error"] = link.LastError,
+                    ["two_way"] = link.TwoWay,
+                    ["two_way_url"] = link.TwoWayUrl,
                     ["last_import"] = link.LastImport?.ToJson(),
                 });
             }

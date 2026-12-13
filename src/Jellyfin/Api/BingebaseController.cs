@@ -56,6 +56,8 @@ namespace Bingebase.Jellyfin.Api
                 pluginVersion = _runtime.Server.PluginVersion,
                 outboxDepth = _runtime.Outbox.Count(),
                 recentErrors = _runtime.Errors.Snapshot(),
+                twoWaySwitchLabel = TwoWayView.SwitchLabel,
+                twoWaySwitchHelp = TwoWayView.SwitchHelp,
                 users,
             };
         }
@@ -92,8 +94,40 @@ namespace Bingebase.Jellyfin.Api
             var id = userId.ToString("N");
             await _runtime.Pairing.UnlinkAsync(id, cancellationToken).ConfigureAwait(false);
             _runtime.Outbox.DropUser(id);
+            _runtime.TwoWay.OnUnlinked(id);
             _runtime.CatchUpLists.Forget(id);
             return NoContent();
+        }
+
+        /// <summary>
+        /// Two-way sync for one user: On (starts the dry run), Off, Apply (after the dry run), Cancel
+        /// (the dry run: back to off), Undo (the first sync). Runs go on in the background.
+        /// </summary>
+        [HttpPost("Users/{userId}/TwoWay/{command}")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
+        public ActionResult TwoWay([FromRoute] Guid userId, [FromRoute] string command)
+        {
+            var id = userId.ToString("N");
+            switch ((command ?? string.Empty).ToLowerInvariant())
+            {
+                case "on":
+                    _runtime.TwoWay.SetEnabled(id, true);
+                    return NoContent();
+                case "off":
+                    _runtime.TwoWay.SetEnabled(id, false);
+                    return NoContent();
+                case "apply":
+                    return _runtime.TwoWay.Apply(id) ? NoContent() : Conflict();
+                case "cancel":
+                    _runtime.TwoWay.Cancel(id);
+                    return NoContent();
+                case "undo":
+                    return _runtime.TwoWay.Undo(id) ? NoContent() : Conflict();
+                default:
+                    return NotFound();
+            }
         }
 
         /// <summary>Starts the import (or catch-up) for a linked user now, in the background.</summary>
@@ -128,6 +162,7 @@ namespace Bingebase.Jellyfin.Api
                 pausedOnWebsite = link?.ServerPaused ?? false,
                 lastError = link?.LastError,
                 waiting,
+                twoWay = TwoWayView.Describe(_runtime.TwoWay, link, id, DateTime.UtcNow),
             };
         }
 

@@ -59,7 +59,7 @@ public class ApiClientTests
         await api.UnlinkAsync(Make.Token, default);
 
         var request = Assert.Single(server.All);
-        Assert.Equal("1", request.Headers["X-Bingebase-Contract"]);
+        Assert.Equal("2", request.Headers["X-Bingebase-Contract"]);
         Assert.Equal("Bingebase.Jellyfin/1.0.0.0 (Jellyfin 12.4.0; net10.0; linux-x64)", request.Headers["User-Agent"]);
     }
 

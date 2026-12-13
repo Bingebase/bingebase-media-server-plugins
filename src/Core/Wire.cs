@@ -21,7 +21,12 @@ namespace Bingebase.MediaServers.Core
 
         /// <summary>Sent on every call; the contract version this plugin speaks.</summary>
         public const string ContractHeader = "X-Bingebase-Contract";
-        public const string ContractVersion = "1";
+        /// <summary>
+        /// Contract 2 adds GET /changes (two-way sync) and changes nothing else; a plugin that knows
+        /// two-way sync sends 2 on every call (section 2). The heartbeat and GET /link carry
+        /// <c>two_way</c> only for contract 2.
+        /// </summary>
+        public const string ContractVersion = "2";
 
         /// <summary>400 with this code: the server no longer speaks our contract. Stop sending, keep the queue, ask for an update.</summary>
         public const string ErrorUnsupportedContract = "unsupported_contract";
@@ -127,11 +132,196 @@ namespace Bingebase.MediaServers.Core
         public static readonly TimeSpan HeartbeatDueSlack = TimeSpan.FromMinutes(1);
         public const int MaxHeartbeatErrors = 10;
 
+        // ---- Section 8a: changes (two-way sync) -------------------------------------------------
+        public const string ChangesPath = ApiPrefix + "/changes";
+
+        /// <summary>The server takes 1 to 1000 items per page (default 500); only integers are sent.</summary>
+        public const int MaxChangesLimit = 1000;
+        public const int MinChangesLimit = 1;
+
+        public const string TwoWayOk = "ok";
+        public const string TwoWayNeedsPro = "needs_pro";
+        public const string TwoWayNotAllowed = "not_allowed";
+
+        /// <summary>Two-way sync does not exist for the account (GET /changes answers 404). Also a missing <c>two_way</c> key.</summary>
+        public const string TwoWayOff = "off";
+
+        /// <summary>Ask again after this when an answer has no usable poll_after.</summary>
+        public static readonly TimeSpan DefaultPollAfter = TimeSpan.FromSeconds(300);
+        public static readonly TimeSpan MinPollAfter = TimeSpan.FromSeconds(60);
+        public static readonly TimeSpan MaxPollAfter = TimeSpan.FromHours(6);
+
+        /// <summary>GET /changes?cursor=&amp;limit= (no cursor: from the account's first watch).</summary>
+        public static string ChangesQuery(string? cursor, int limit)
+        {
+            var clamped = Math.Max(MinChangesLimit, Math.Min(limit, MaxChangesLimit));
+            var query = "?limit=" + clamped.ToString(CultureInfo.InvariantCulture);
+            if (!string.IsNullOrEmpty(cursor))
+            {
+                query = "?cursor=" + Uri.EscapeDataString(cursor) + "&limit=" + clamped.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return ChangesPath + query;
+        }
+
+        /// <summary>A two_way value as the plugin keeps it: one of the four states; anything else (or missing) is off.</summary>
+        public static string TwoWayState(string? value)
+        {
+            switch (value)
+            {
+                case TwoWayOk:
+                case TwoWayNeedsPro:
+                case TwoWayNotAllowed:
+                    return value!;
+                default:
+                    return TwoWayOff;
+            }
+        }
+
+        public static ChangesAnswer ParseChanges(IDictionary<string, object?>? body)
+        {
+            var items = new List<ChangeItem>();
+            var list = JsonRead.Arr(body, "items");
+            var unusable = 0;
+            if (list != null)
+            {
+                foreach (var raw in list)
+                {
+                    var item = ParseChangeItem(raw as Dictionary<string, object?>);
+                    if (item == null)
+                    {
+                        unusable++;
+                    }
+                    else
+                    {
+                        items.Add(item);
+                    }
+                }
+            }
+
+            var pollSeconds = JsonRead.Long(body, "poll_after");
+            var poll = pollSeconds.HasValue && pollSeconds.Value > 0 ? TimeSpan.FromSeconds(pollSeconds.Value) : DefaultPollAfter;
+            if (poll < MinPollAfter)
+            {
+                poll = MinPollAfter;
+            }
+
+            if (poll > MaxPollAfter)
+            {
+                poll = MaxPollAfter;
+            }
+
+            return new ChangesAnswer(
+                JsonRead.Str(body, "state") ?? string.Empty,
+                items,
+                unusable,
+                JsonRead.Str(body, "cursor"),
+                JsonRead.Bool(body, "more") ?? false,
+                poll,
+                SafeUrl(JsonRead.Str(body, "pro_url")),
+                SafeUrl(JsonRead.Str(body, "allow_url")));
+        }
+
         /// <summary>
-        /// A link the server sent for the plugin's page (verification_url): https only, as the absolute,
-        /// escaped form (a quote or a space never reaches the page raw). Plain http is accepted only for
-        /// localhost and 127.0.0.1, so a local development server still works; any other http link, and
-        /// any other scheme, is dropped.
+        /// One watch of the changes feed. Items carry ids only (no titles): a movie
+        /// {mediaType, uniqueIds, watchedAtUtc}, an episode {mediaType, showUniqueIds, uniqueIds,
+        /// season, episode, watchedAtUtc}. Null when it cannot be used (unknown type, no usable ids,
+        /// an episode without numbers): such an item is never looked up by anything else.
+        /// </summary>
+        public static ChangeItem? ParseChangeItem(IDictionary<string, object?>? map)
+        {
+            if (map == null)
+            {
+                return null;
+            }
+
+            var mediaType = JsonRead.Str(map, "mediaType");
+            var ids = ItemMapper.NormalizeIds(IdMap(JsonRead.Obj(map, "uniqueIds")));
+            var watched = ParseOffsetTime(JsonRead.Str(map, "watchedAtUtc"));
+            if (mediaType == MediaTypeMovie)
+            {
+                if (!ids.ContainsKey("tmdb") && !ids.ContainsKey("imdb"))
+                {
+                    return null;
+                }
+
+                return new ChangeItem(MediaTypeMovie, ids, new SortedDictionary<string, string>(StringComparer.Ordinal), null, null, watched);
+            }
+
+            if (mediaType == MediaTypeEpisode)
+            {
+                var show = ItemMapper.NormalizeIds(IdMap(JsonRead.Obj(map, "showUniqueIds")));
+                var season = JsonRead.Long(map, "season");
+                var episode = JsonRead.Long(map, "episode");
+                if (show.Count == 0 || season == null || episode == null || season < 0 || episode < 0 || season > int.MaxValue || episode > int.MaxValue)
+                {
+                    return null;
+                }
+
+                return new ChangeItem(MediaTypeEpisode, ids, show, (int)season.Value, (int)episode.Value, watched);
+            }
+
+            return null;
+        }
+
+        /// <summary>A time with an explicit offset (section 2.1), as UTC. Null without an offset: never guessed.</summary>
+        public static DateTime? ParseOffsetTime(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return null;
+            }
+
+            var t = text!.Trim();
+            var tIndex = t.IndexOf('T');
+            var hasOffset = t.EndsWith("Z", StringComparison.OrdinalIgnoreCase)
+                || (tIndex > 0 && (t.IndexOf('+', tIndex) > 0 || t.IndexOf('-', tIndex) > 0));
+            if (!hasOffset)
+            {
+                return null;
+            }
+
+            return DateTimeOffset.TryParse(t, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+                ? parsed.UtcDateTime
+                : (DateTime?)null;
+        }
+
+        private static Dictionary<string, string?>? IdMap(IDictionary<string, object?>? map)
+        {
+            if (map == null)
+            {
+                return null;
+            }
+
+            var ids = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var pair in map)
+            {
+                switch (pair.Value)
+                {
+                    case string s:
+                        ids[pair.Key] = s;
+                        break;
+                    case long l:
+                        ids[pair.Key] = l.ToString(CultureInfo.InvariantCulture);
+                        break;
+                    case int i:
+                        ids[pair.Key] = i.ToString(CultureInfo.InvariantCulture);
+                        break;
+                    case double d when d >= 1 && d <= int.MaxValue && Math.Floor(d) == d:
+                        ids[pair.Key] = ((long)d).ToString(CultureInfo.InvariantCulture);
+                        break;
+                }
+            }
+
+            return ids;
+        }
+
+        /// <summary>The page shows server links (pro_url, allow_url) only when they are http(s).</summary>
+        /// <summary>
+        /// A link the server sent for the plugin's page (pro_url, allow_url, the heartbeat's two-way
+        /// links, verification_url): https only, as the absolute, escaped form (a quote or a space
+        /// never reaches the page raw). Plain http is accepted only for localhost and 127.0.0.1, so a
+        /// local development server still works; any other http link, and any other scheme, is dropped.
         /// </summary>
         public static string? SafeLinkUrl(string? url)
         {
@@ -149,6 +339,8 @@ namespace Bingebase.MediaServers.Core
             var local = uri.IsLoopback && (uri.Host == "localhost" || uri.Host == "127.0.0.1");
             return uri.Scheme == Uri.UriSchemeHttp && local ? uri.AbsoluteUri : null;
         }
+
+        private static string? SafeUrl(string? url) => SafeLinkUrl(url);
 
         // ---- Retry rules (sections 4, 6, 7, 9) -----------------------------------------------------
 
@@ -485,7 +677,23 @@ namespace Bingebase.MediaServers.Core
                 JsonRead.Bool(link, "watching_now") ?? false,
                 JsonRead.Long(link, "scrobble_threshold"),
                 JsonRead.Str(link, "last_error"),
-                JsonRead.Str(JsonRead.Obj(link, "import"), "completed_at"));
+                JsonRead.Str(JsonRead.Obj(link, "import"), "completed_at"),
+                TwoWayState(JsonRead.Str(link, "two_way")),
+                TwoWayUrl(link));
+        }
+
+        /// <summary>The page link of a blocked two_way state: two_way_pro_url with needs_pro, two_way_allow_url with not_allowed (http(s) only).</summary>
+        private static string? TwoWayUrl(IDictionary<string, object?> link)
+        {
+            switch (TwoWayState(JsonRead.Str(link, "two_way")))
+            {
+                case TwoWayNeedsPro:
+                    return SafeUrl(JsonRead.Str(link, "two_way_pro_url"));
+                case TwoWayNotAllowed:
+                    return SafeUrl(JsonRead.Str(link, "two_way_allow_url"));
+                default:
+                    return null;
+            }
         }
 
         /// <summary>Retry-After in delay-seconds (the server's form) or an HTTP date; else the body's retry_after.</summary>
@@ -764,8 +972,10 @@ namespace Bingebase.MediaServers.Core
 
     public sealed class LinkStatus
     {
-        public LinkStatus(long? id, string? accountDisplayName, bool paused, bool watchingNow, long? scrobbleThreshold, string? lastError, string? importCompletedAt)
+        public LinkStatus(long? id, string? accountDisplayName, bool paused, bool watchingNow, long? scrobbleThreshold, string? lastError, string? importCompletedAt, string twoWay = Wire.TwoWayOff, string? twoWayUrl = null)
         {
+            TwoWay = twoWay;
+            TwoWayUrl = twoWayUrl;
             Id = id;
             AccountDisplayName = accountDisplayName;
             Paused = paused;
@@ -788,5 +998,77 @@ namespace Bingebase.MediaServers.Core
         public string? LastError { get; }
 
         public string? ImportCompletedAt { get; }
+
+        /// <summary>Two-way sync for this link (section 8.2): ok, needs_pro, not_allowed or off (also when the key is missing).</summary>
+        public string TwoWay { get; }
+
+        /// <summary>With needs_pro: two_way_pro_url; with not_allowed: two_way_allow_url. Null otherwise or when absent.</summary>
+        public string? TwoWayUrl { get; }
+    }
+
+    /// <summary>One watch from GET /changes (section 8a). Ids only; the plugin finds the item by them.</summary>
+    public sealed class ChangeItem
+    {
+        public ChangeItem(string mediaType, IDictionary<string, string> uniqueIds, IDictionary<string, string> showUniqueIds, int? season, int? episode, DateTime? watchedAtUtc)
+        {
+            MediaType = mediaType;
+            UniqueIds = uniqueIds;
+            ShowUniqueIds = showUniqueIds;
+            Season = season;
+            Episode = episode;
+            WatchedAtUtc = watchedAtUtc;
+        }
+
+        public string MediaType { get; }
+
+        /// <summary>The movie's ids, or the episode's own ids (lower-case keys tmdb, imdb, tvdb).</summary>
+        public IDictionary<string, string> UniqueIds { get; }
+
+        /// <summary>Episodes: the series' ids.</summary>
+        public IDictionary<string, string> ShowUniqueIds { get; }
+
+        public int? Season { get; }
+
+        public int? Episode { get; }
+
+        /// <summary>When it was watched on Bingebase (UTC); null when the server sent no usable time.</summary>
+        public DateTime? WatchedAtUtc { get; }
+
+        public bool IsMovie => MediaType == Wire.MediaTypeMovie;
+    }
+
+    /// <summary>An answer of GET /changes.</summary>
+    public sealed class ChangesAnswer
+    {
+        public ChangesAnswer(string state, IReadOnlyList<ChangeItem> items, int unusable, string? cursor, bool more, TimeSpan pollAfter, string? proUrl, string? allowUrl)
+        {
+            State = state;
+            Items = items;
+            Unusable = unusable;
+            Cursor = cursor;
+            More = more;
+            PollAfter = pollAfter;
+            ProUrl = proUrl;
+            AllowUrl = allowUrl;
+        }
+
+        /// <summary>ok, needs_pro or not_allowed.</summary>
+        public string State { get; }
+
+        public IReadOnlyList<ChangeItem> Items { get; }
+
+        /// <summary>Items in the answer the plugin cannot use (no ids, unknown type): skipped, counted.</summary>
+        public int Unusable { get; }
+
+        /// <summary>The next cursor; absent on needs_pro / not_allowed when none was sent (keep the stored one).</summary>
+        public string? Cursor { get; }
+
+        public bool More { get; }
+
+        public TimeSpan PollAfter { get; }
+
+        public string? ProUrl { get; }
+
+        public string? AllowUrl { get; }
     }
 }

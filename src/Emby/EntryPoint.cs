@@ -60,7 +60,8 @@ namespace Bingebase.Emby
             _userDataManager.UserDataSaved -= OnUserDataSaved;
             _timer?.Dispose();
             _timer = null;
-            // Server shutdown (or the plugin removed or updated): the runtime goes, and the next start builds a new one.
+            // Server shutdown: the library listeners go, and a two-way run stops after its current write
+            // (its cursor and journal are saved).
             _runtime.Dispose();
         }
 
@@ -109,6 +110,18 @@ namespace Bingebase.Emby
         {
             try
             {
+                if (e.Item != null && e.User != null && e.SaveReason == UserDataSaveReason.TogglePlayed)
+                {
+                    var userId = EmbyMapping.Id(e.User.Id);
+                    var itemId = e.Item.InternalId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (_runtime.TwoWay.IsEcho(userId, itemId, EmbyTwoWayHost.State(e.UserData)))
+                    {
+                        // The plugin's own two-way write or Undo coming back (inline as it saves, or later): never sent back as a mark.
+                        _runtime.Log.Debug(LogLines.OwnWriteEcho(userId, itemId));
+                        return;
+                    }
+                }
+
                 if (!EmbyItems.IsSupported(e.Item) || e.UserData == null || e.User == null)
                 {
                     return;
@@ -129,7 +142,7 @@ namespace Bingebase.Emby
                         return;
                 }
 
-                var item = EmbyItems.ToMediaItem(e.Item, _runtime.LibraryManager, e.UserData);
+                var item = EmbyItems.ToMediaItem(e.Item!, _runtime.LibraryManager, e.UserData);
                 _runtime.Capture.Mark(EmbyMapping.Id(e.User.Id), item, type);
             }
             catch (Exception ex)
@@ -155,6 +168,8 @@ namespace Bingebase.Emby
                     await _runtime.Sender.FlushAsync(false, CancellationToken.None).ConfigureAwait(false);
                     await _runtime.Heartbeat.SendDueAsync(false, CancellationToken.None).ConfigureAwait(false);
                     await _runtime.Pairing.RetryRetiredAsync(CancellationToken.None).ConfigureAwait(false);
+                    // Two-way sync: pulls that are due (every poll_after, and after each heartbeat) start in the background.
+                    _runtime.TwoWay.Tick();
                 }
                 catch (Exception ex)
                 {

@@ -62,6 +62,9 @@ namespace Bingebase.MediaServers.Core
 
         public int ItemsNotSendable { get; set; }
 
+        /// <summary>Played items exactly as two-way sync left them: their play came from Bingebase, not sent back.</summary>
+        public int ItemsFromBingebase { get; set; }
+
         /// <summary>Items skipped because the server failed on each of them on its own (contract 7.2).</summary>
         public int ItemsFailed { get; set; }
 
@@ -106,6 +109,7 @@ namespace Bingebase.MediaServers.Core
         private readonly Func<TimeSpan, CancellationToken, Task> _delay;
         private readonly int _batchSize;
         private readonly int _maxBodyBytes;
+        private readonly Func<string, MediaItem, bool>? _fromBingebase;
         private readonly TimeSpan? _firstCatchUpWindow;
 
         public ImportRunner(
@@ -119,10 +123,12 @@ namespace Bingebase.MediaServers.Core
             Func<TimeSpan, CancellationToken, Task>? delay = null,
             int batchSize = Wire.MaxImportItems,
             int maxBodyBytes = Wire.MaxImportBodyBytes,
+            Func<string, MediaItem, bool>? fromBingebase = null,
             TimeSpan? firstCatchUpWindow = null)
         {
             _maxBodyBytes = maxBodyBytes;
             _firstCatchUpWindow = firstCatchUpWindow;
+            _fromBingebase = fromBingebase;
             _api = api;
             _links = links;
             _source = source;
@@ -209,6 +215,13 @@ namespace Bingebase.MediaServers.Core
                 var items = new List<ItemDescriptor>();
                 foreach (var raw in page.Items)
                 {
+                    if (_fromBingebase != null && _fromBingebase(user, raw))
+                    {
+                        // Marked by two-way sync and untouched since: sending it would echo Bingebase's own watch back.
+                        result.ItemsFromBingebase++;
+                        continue;
+                    }
+
                     var mapped = ItemMapper.Map(raw);
                     if (mapped == null)
                     {

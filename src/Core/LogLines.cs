@@ -95,6 +95,76 @@ namespace Bingebase.MediaServers.Core
             return hours + " h" + (rest > 0 ? " " + rest + " min" : string.Empty);
         }
 
+        /// <summary>
+        /// One line per two-way run, counts only (never a title):
+        /// "two-way dry run for server user 0e9a...: 1200 watches read in 2 pages; would mark 40 movies and 300 episodes (352 items); 90 already played, 25 not in the library, 0 without ids".
+        /// </summary>
+        public static string TwoWayRun(string serverUserId, TwoWayRunResult result)
+        {
+            string name;
+            switch (result.Kind)
+            {
+                case TwoWayRunKind.DryRun: name = "two-way dry run"; break;
+                case TwoWayRunKind.Apply: name = "two-way first sync"; break;
+                default: name = "two-way sync"; break;
+            }
+
+            var head = name + " for server user " + serverUserId + ": ";
+            switch (result.Outcome)
+            {
+                case TwoWayRunOutcome.Blocked:
+                    return head + (result.State ?? "blocked") + "; nothing applied";
+                case TwoWayRunOutcome.Off:
+                    return head + "not available for this account (404); nothing applied";
+                case TwoWayRunOutcome.NotLinked:
+                    return head + "not linked; stopped";
+                case TwoWayRunOutcome.Cancelled:
+                    return head + "cancelled after " + Counts(result, false);
+                case TwoWayRunOutcome.Stopped:
+                    return head + "stopped (" + (result.Problem ?? "?") + ") after " + Counts(result, false);
+            }
+
+            return head + Counts(result, result.Kind == TwoWayRunKind.DryRun) + (result.Kind == TwoWayRunKind.DryRun ? string.Empty : "; cursor saved") + Timing(result);
+        }
+
+        /// <summary>"; 41200 ms in all (90 ms finding the items by look-up, 40000 ms pausing between batches)".</summary>
+        private static string Timing(TwoWayRunResult result)
+        {
+            if (result.Pages == 0)
+            {
+                return string.Empty;
+            }
+
+            return "; " + result.ElapsedMs.ToString(CultureInfo.InvariantCulture) + " ms in all ("
+                + result.MatchMs.ToString(CultureInfo.InvariantCulture) + " ms finding the items"
+                + (result.LookUps == 0 ? string.Empty : result.LookUps == result.Pages ? " by look-up" : " (" + result.LookUps.ToString(CultureInfo.InvariantCulture) + " pages by look-up)")
+                + ", " + result.PausedMs.ToString(CultureInfo.InvariantCulture) + " ms pausing between batches)";
+        }
+
+        /// <summary>"two-way undo for server user 0e9a...: 40 items marked unplayed again, 2 left as they were, 0 failed".</summary>
+        public static string TwoWayUndo(string serverUserId, TwoWayUndoResult result)
+        {
+            return "two-way undo for server user " + serverUserId + ": " + result.Unmarked + (result.Unmarked == 1 ? " item" : " items") + " marked unplayed again, "
+                + result.Left + " left as they were, " + result.Failed + " failed" + (result.Cancelled ? " (cancelled)" : string.Empty)
+                + (result.ScanTooLong ? " (stopped: the library scan did not finish; Undo stays offered)" : string.Empty);
+        }
+
+        /// <summary>"two-way: dropped the echo of an own write for server user 0e9a... item 12". Debug level.</summary>
+        public static string OwnWriteEcho(string serverUserId, string itemId)
+        {
+            return "two-way: dropped the echo of an own write for server user " + serverUserId + " item " + itemId;
+        }
+
+        private static string Counts(TwoWayRunResult result, bool dry)
+        {
+            var c = result.Counts;
+            return c.Read + " " + (c.Read == 1 ? "watch" : "watches") + " read in " + result.Pages + " " + (result.Pages == 1 ? "page" : "pages") + "; "
+                + (dry ? "would mark " : "marked ") + c.Movies + " " + (c.Movies == 1 ? "movie" : "movies") + " and " + c.Episodes + " " + (c.Episodes == 1 ? "episode" : "episodes")
+                + " (" + c.Items + " " + (c.Items == 1 ? "item" : "items") + "); " + c.AlreadyPlayed + " already played, " + c.NotInLibrary + " not in the library ("
+                + c.NotInLibraryEpisodes + " " + (c.NotInLibraryEpisodes == 1 ? "episode" : "episodes") + ", " + c.SeriesMismatch + " under a series with other ids), "
+                + c.Unusable + " without ids" + (dry ? string.Empty : ", " + c.DatesMoved + " " + (c.DatesMoved == 1 ? "date" : "dates") + " moved to a later watch, " + c.Failed + " failed");
+        }
+
         private static string Events(int n) => n == 1 ? "event" : "events";
     }
 }

@@ -67,8 +67,32 @@ namespace Bingebase.Emby
             Pairing = new PairingManager(Api, Links, SystemClock.Instance, _log, null, Outbox);
             Heartbeat = new HeartbeatService(Api, Links, Outbox, Capture, Errors, SystemClock.Instance, _log, CountLibrary);
             ImportSource = new EmbyImportSource(libraryManager, userManager, userDataManager);
-            Imports = new ImportCoordinator(Api, Links, ImportSource, Outbox, Sender, SystemClock.Instance, _log, Errors, IsSyncPaused);
-            Pairing.Linked += user => Imports.Start(user);
+            // The catch-up and the first import leave out what two-way sync marked and nobody touched since
+            // (its play came from Bingebase). TwoWay is set below, before any import can run.
+            Imports = new ImportCoordinator(Api, Links, ImportSource, Outbox, Sender, SystemClock.Instance, _log, Errors, IsSyncPaused, (user, item) => TwoWay?.IsOwnImportItem(user, item) == true);
+            TwoWay = new TwoWayService(
+                Api,
+                Links,
+                new TwoWayStore(DataFolder, SystemClock.Instance, _log),
+                new TwoWayJournal(DataFolder, SystemClock.Instance, _log),
+                new EmbyTwoWayHost(libraryManager, userManager, userDataManager),
+                new OwnWrites(SystemClock.Instance),
+                Outbox,
+                SystemClock.Instance,
+                _log,
+                Errors,
+                null,
+                IsSyncPaused);
+            // A new run then reads the library again instead of joining an index read before the change.
+            _libraryManager.ItemAdded += OnLibraryChanged;
+            _libraryManager.ItemUpdated += OnLibraryChanged;
+            _libraryManager.ItemRemoved += OnLibraryChanged;
+            Pairing.Linked += user =>
+            {
+                // A pairing always leaves two-way sync off for this user (it never turns it on).
+                TwoWay.OnLinked(user);
+                Imports.Start(user);
+            };
         }
 
         public string DataFolder { get; }
@@ -94,6 +118,8 @@ namespace Bingebase.Emby
         public IImportSource ImportSource { get; }
 
         public ImportCoordinator Imports { get; }
+
+        public TwoWayService TwoWay { get; }
 
         public ILibraryManager LibraryManager { get; }
 
@@ -121,7 +147,7 @@ namespace Bingebase.Emby
 
         /// <summary>
         /// Emby disposes the entry point at shutdown (and when the plugin is removed or updated): the
-        /// HTTP client goes, and the next <see cref="Get"/> builds a new runtime.
+        /// library listeners go, any two-way run stops, and the next <see cref="Get"/> builds a new runtime.
         /// </summary>
         public void Dispose()
         {
@@ -139,7 +165,20 @@ namespace Bingebase.Emby
                 }
             }
 
+            _libraryManager.ItemAdded -= OnLibraryChanged;
+            _libraryManager.ItemUpdated -= OnLibraryChanged;
+            _libraryManager.ItemRemoved -= OnLibraryChanged;
+            TwoWay.Dispose();
             _http.Dispose();
+        }
+
+        private void OnLibraryChanged(object? sender, ItemChangeEventArgs e)
+        {
+            var item = e.Item;
+            if (item is MediaBrowser.Controller.Entities.Movies.Movie || item is MediaBrowser.Controller.Entities.TV.Episode || item is MediaBrowser.Controller.Entities.TV.Series)
+            {
+                TwoWay.LibraryChanged();
+            }
         }
 
         private int? CountLibrary()

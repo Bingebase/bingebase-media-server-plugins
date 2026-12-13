@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Bingebase.MediaServers.Core;
@@ -46,6 +47,15 @@ namespace Bingebase.Emby.Api
         public string UserId { get; set; } = string.Empty;
     }
 
+    [Route("/Bingebase/Users/{UserId}/TwoWay/{Command}", "POST", IsHidden = true)]
+    public class BingebaseTwoWayAction : IReturnVoid
+    {
+        public string UserId { get; set; } = string.Empty;
+
+        /// <summary>On, Off, Apply, Cancel or Undo.</summary>
+        public string Command { get; set; } = string.Empty;
+    }
+
     public class StatusDto
     {
         public bool updateRequired { get; set; }
@@ -59,6 +69,10 @@ namespace Bingebase.Emby.Api
         public int outboxDepth { get; set; }
 
         public string[] recentErrors { get; set; } = Array.Empty<string>();
+
+        public string twoWaySwitchLabel { get; set; } = TwoWayView.SwitchLabel;
+
+        public string twoWaySwitchHelp { get; set; } = TwoWayView.SwitchHelp;
 
         public List<UserDto> users { get; set; } = new List<UserDto>();
     }
@@ -94,6 +108,8 @@ namespace Bingebase.Emby.Api
         public string? lastError { get; set; }
 
         public int waiting { get; set; }
+
+        public TwoWayView? twoWay { get; set; }
     }
 
     public class PairingDto
@@ -178,6 +194,53 @@ namespace Bingebase.Emby.Api
             var id = Ids.Normalize(request.UserId);
             await _runtime.Pairing.UnlinkAsync(id, CancellationToken.None).ConfigureAwait(false);
             _runtime.Outbox.DropUser(id);
+            _runtime.TwoWay.OnUnlinked(id);
+        }
+
+        /// <summary>
+        /// Two-way sync for one user: On (starts the dry run), Off, Apply, Cancel (the dry run), Undo (the
+        /// first sync). A refused Apply or Undo (not offered now, or already running) answers 409, as on
+        /// Jellyfin; everything else 204.
+        /// </summary>
+        public object? Post(BingebaseTwoWayAction request)
+        {
+            var user = FindUser(request.UserId);
+            if (user == null)
+            {
+                throw new ResourceNotFoundException("No such user.");
+            }
+
+            var id = EmbyMapping.Id(user.Id);
+            switch ((request.Command ?? string.Empty).ToLowerInvariant())
+            {
+                case "on":
+                    _runtime.TwoWay.SetEnabled(id, true);
+                    break;
+                case "off":
+                    _runtime.TwoWay.SetEnabled(id, false);
+                    break;
+                case "apply":
+                    if (!_runtime.TwoWay.Apply(id))
+                    {
+                        return new StatusOnlyResult(409);
+                    }
+
+                    break;
+                case "cancel":
+                    _runtime.TwoWay.Cancel(id);
+                    break;
+                case "undo":
+                    if (!_runtime.TwoWay.Undo(id))
+                    {
+                        return new StatusOnlyResult(409);
+                    }
+
+                    break;
+                default:
+                    throw new ResourceNotFoundException("No such action.");
+            }
+
+            return null;
         }
 
         public void Post(StartBingebaseImport request)
@@ -213,6 +276,7 @@ namespace Bingebase.Emby.Api
                 pausedOnWebsite = link?.ServerPaused ?? false,
                 lastError = link?.LastError,
                 waiting = waiting,
+                twoWay = TwoWayView.Describe(_runtime.TwoWay, link, id, DateTime.UtcNow),
             };
         }
 
@@ -228,5 +292,28 @@ namespace Bingebase.Emby.Api
                 message = status.Message,
             };
         }
+    }
+
+    /// <summary>An answer with a status code and no body (Emby's services have no 409 exception).</summary>
+    internal sealed class StatusOnlyResult : IHttpResult
+    {
+        public StatusOnlyResult(int status)
+        {
+            Status = status;
+        }
+
+        public int Status { get; set; }
+
+        public HttpStatusCode StatusCode
+        {
+            get => (HttpStatusCode)Status;
+            set => Status = (int)value;
+        }
+
+        public string ContentType { get; set; } = "text/plain";
+
+        public IRequest? RequestContext { get; set; }
+
+        public IDictionary<string, string> Headers { get; } = new Dictionary<string, string>();
     }
 }
