@@ -1,0 +1,27 @@
+<Project>
+  <!-- Shared by every project in this repository. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <Authors>Bingebase</Authors>
+    <Company>Bingebase</Company>
+    <Product>Bingebase media server plugins</Product>
+    <Copyright>Bingebase. Licensed under GPL-3.0.</Copyright>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <!-- The plugin version: four parts, as Jellyfin and Emby expect. -->
+    <BingebasePluginVersion>1.1.0.1</BingebasePluginVersion>
+    <!--
+      The Jellyfin server line the plugin is built against (Jellyfin.Controller / Jellyfin.Model).
+      Changing it is one edit here plus targetAbi in src/Jellyfin/build.yaml and meta.json.
+    -->
+    <JellyfinPackageVersion>12.4.0</JellyfinPackageVersion>
+    <!--
+      The Emby SDK the plugin is built against (MediaBrowser.Server.Core, as Emby's own plugin
+      templates use). A plugin built on it loads in Emby Server 4.9 and 4.10 (tested on 4.10.3.0).
+    -->
+    <EmbyPackageVersion>4.9.1.90</EmbyPackageVersion>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/Bingebase.MediaServers.Core.csproj" />
+  </Folder>
+  <Folder Name="/src/Emby/">
+    <Project Path="src/Emby/Bingebase.Emby.csproj" />
+  </Folder>
+  <Folder Name="/src/Jellyfin/">
+    <Project Path="src/Jellyfin/Bingebase.Jellyfin.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/Core.Tests/">
+    <Project Path="tests/Core.Tests/Bingebase.MediaServers.Core.Tests.csproj" />
+  </Folder>
+</Solution>

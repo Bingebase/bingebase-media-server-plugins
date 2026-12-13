@@ -1,0 +1,19 @@
+# JPRM manifest for the Jellyfin plugin repository (jprm plugin build).
+name: "Bingebase"
+guid: "8a6d2f1e-3c4b-4e7a-9b15-6f0d2c8e4a71"
+version: "1.1.0.1"
+# Built against Jellyfin.Controller 12.4.0 (Directory.Build.props): a 12.4 floor. Jellyfin loads a
+# plugin when server version >= targetAbi; there is no ceiling.
+targetAbi: "12.4.0.0"
+framework: "net10.0"
+overview: "Adds your plays to your Bingebase account"
+description: >
+  Links each server user to their own Bingebase account with a code typed at
+  bingebase.com/activate. Then sends plays, played marks and what is playing right
+  now, and imports what each linked user has already watched.
+category: "General"
+owner: "Bingebase"
+artifacts:
+  - "Bingebase.Jellyfin.dll"
+# One line: scripts/build.sh copies it into meta.json and scripts/release.sh into the manifest.
+changelog: "First public version. Links each server user to their own Bingebase account, sends plays, played marks and what is playing now, and imports what each user has already watched."

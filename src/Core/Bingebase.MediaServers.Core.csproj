@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The shared core. It is NOT shipped as its own DLL: each plugin compiles these sources into its
+    single assembly (linked source, see src/Jellyfin/Bingebase.Jellyfin.csproj). This project exists
+    so the core is built on netstandard2.0 on its own (proof that Emby can reuse it) and so the unit
+    tests can reference it. No third-party packages and no Jellyfin or Emby types in here.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>Bingebase.MediaServers.Core</RootNamespace>
+    <AssemblyName>Bingebase.MediaServers.Core</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <Version>$(BingebasePluginVersion)</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Bingebase.MediaServers.Core.Tests" />
+  </ItemGroup>
+
+</Project>

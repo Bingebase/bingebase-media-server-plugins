@@ -1,0 +1,33 @@
+<div is="emby-scroller" class="view flex flex-direction-column scrollFrameY flex-grow" data-horizontal="false" data-forcescrollbar="true" data-centerfocus="true" data-bindheader="true" data-controller="__plugin/bingebasejs" data-title="Bingebase">
+    <div class="scrollSlider flex-grow flex-direction-column padded-left padded-left-page padded-right padded-top-page padded-bottom-page">
+        <div class="auto-center">
+            <p>Link a server user to their own Bingebase account. Their plays, played marks and what they are watching right now are then added to that account. The person types the code shown here at Bingebase while signed in to their account.</p>
+
+            <div class="bbNotice fieldDescription" style="display:none;font-weight:bold;"></div>
+
+            <h2>Users</h2>
+            <div class="bbUsers"></div>
+
+            <form class="bbForm" style="margin-top:2em;">
+                <h2>Settings</h2>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="bbPauseSync" />
+                        <span>Pause sending to Bingebase</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">While paused, nothing is captured or sent. Plays already waiting are kept.</div>
+                </div>
+                <details style="margin:1em 0;">
+                    <summary>Advanced</summary>
+                    <div class="inputContainer">
+                        <input is="emby-input" type="text" class="bbServerUrl" label="Bingebase server URL" placeholder="https://bingebase.com" autocomplete="off" />
+                        <div class="fieldDescription">For development only. Leave empty to use https://bingebase.com. Must be https, or http on localhost.</div>
+                    </div>
+                </details>
+                <div style="margin-top:2em;">
+                    <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>

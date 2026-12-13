@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Bingebase.MediaServers.Core.Tests</RootNamespace>
+    <AssemblyName>Bingebase.MediaServers.Core.Tests</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- xunit analyzers suggest style only; keep warnings as errors for real problems. -->
+    <NoWarn>$(NoWarn);xUnit1031;xUnit1030;xUnit2013</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Core\Bingebase.MediaServers.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Emby host's item mapping has no Emby types: tested here on its own. -->
+    <Compile Include="..\..\src\Emby\EmbyMapping.cs" Link="Hosts\EmbyMapping.cs" />
+  </ItemGroup>
+
+</Project>

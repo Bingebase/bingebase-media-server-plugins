@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Bingebase</title>
+</head>
+<body>
+    <div id="BingebaseConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+        <div data-role="content">
+            <div class="content-primary">
+                <h2 class="sectionTitle">Bingebase</h2>
+                <p>Link a server user to their own Bingebase account. Their plays, played marks and what they are watching right now are then added to that account. The person types the code shown here at bingebase.com/activate while signed in to their account.</p>
+
+                <div id="bbNotice" class="fieldDescription" style="display:none;font-weight:bold;"></div>
+
+                <h3 class="sectionTitle">Users</h3>
+                <div id="bbUsers" class="paperList"></div>
+
+                <form id="BingebaseConfigForm" style="margin-top:2em;">
+                    <h3 class="sectionTitle">Settings</h3>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="bbPauseSync" name="PauseSync" type="checkbox" is="emby-checkbox" />
+                            <span>Pause sending to Bingebase</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">While paused, nothing is captured or sent. Plays already waiting are kept.</div>
+                    </div>
+                    <details style="margin:1em 0;">
+                        <summary>Advanced</summary>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="bbServerUrl">Bingebase server URL</label>
+                            <input id="bbServerUrl" name="ServerUrl" type="text" is="emby-input" placeholder="https://bingebase.com" />
+                            <div class="fieldDescription">For development only. Leave empty to use https://bingebase.com. Must be https, or http on localhost.</div>
+                        </div>
+                    </details>
+                    <div>
+                        <button is="emby-button" type="submit" class="raised button-submit block emby-button"><span>Save</span></button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <script type="text/javascript">
+            (function () {
+                var pluginId = '8a6d2f1e-3c4b-4e7a-9b15-6f0d2c8e4a71';
+                var timer = null;
+
+                function api(method, path) {
+                    return ApiClient.ajax({ type: method, url: ApiClient.getUrl('Bingebase/' + path), dataType: method === 'DELETE' || path.indexOf('/Import') > 0 ? undefined : 'json' });
+                }
+
+                // Text and attribute values: innerHTML escapes & < >, the quotes are escaped here (a link
+                // inside href="..." must never close the attribute).
+                function esc(text) {
+                    var div = document.createElement('div');
+                    div.textContent = text == null ? '' : String(text);
+                    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                }
+
+                // The plugin decides the words (shared with the Emby page); the page only shows them.
+                function describe(user) {
+                    return esc(user.summary || (user.linked ? 'Linked.' : 'Not linked.'));
+                }
+
+                function busy(status) {
+                    return status.users.some(function (user) { return user.importRunning || user.pairing === 'WaitingForApproval'; });
+                }
+
+                function render(page, status) {
+                    var notice = page.querySelector('#bbNotice');
+                    if (status.updateRequired) {
+                        notice.textContent = 'Update the Bingebase plugin: Bingebase no longer accepts this version. Nothing is sent until then; plays waiting are kept.';
+                        notice.style.display = 'block';
+                    } else {
+                        notice.style.display = 'none';
+                    }
+
+                    var html = '';
+                    status.users.forEach(function (user) {
+                        html += '<div class="listItem" data-user="' + esc(user.id) + '">'
+                            + '<div class="listItemBody"><h3 class="listItemBodyText">' + esc(user.name) + '</h3>'
+                            + '<div class="listItemBodyText secondary bbState">' + describe(user) + '</div>';
+                        if (user.userCode) {
+                            var url = user.verificationUrl + '?code=' + encodeURIComponent(user.userCode);
+                            html += '<div class="listItemBodyText secondary bbCode">Code <strong style="font-size:1.4em;letter-spacing:.15em;">' + esc(user.userCode) + '</strong>'
+                                + ': go to <a href="' + esc(url) + '" class="button-link" style="color:inherit;text-decoration:underline;" target="_blank" rel="noopener">' + esc(user.verificationUrl) + '</a> signed in to your Bingebase account and allow it.</div>';
+                        }
+                        html += '</div>';
+                        if (user.linked) {
+                            html += '<button is="emby-button" type="button" class="raised emby-button bbImport">Send plays now</button>'
+                                + '<button is="emby-button" type="button" class="raised emby-button bbUnlink">Unlink</button>';
+                        } else {
+                            html += '<button is="emby-button" type="button" class="raised button-submit emby-button bbLink">' + (user.userCode ? 'New code' : 'Link') + '</button>';
+                        }
+                        html += '</div>';
+                    });
+                    page.querySelector('#bbUsers').innerHTML = html;
+                }
+
+                // While an import runs or a code waits, ask again every 5 seconds; stop once all is settled.
+                function refresh(page) {
+                    clearTimeout(timer);
+                    return api('GET', 'Status').then(function (status) {
+                        render(page, status);
+                        if (busy(status) && page.isConnected !== false) {
+                            timer = setTimeout(function () { refresh(page); }, 5000);
+                        }
+                    });
+                }
+
+                document.querySelector('#BingebaseConfigPage').addEventListener('pageshow', function () {
+                    var page = this;
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                        page.querySelector('#bbPauseSync').checked = !!config.PauseSync;
+                        page.querySelector('#bbServerUrl').value = config.ServerUrl || '';
+                        return refresh(page);
+                    }).finally(function () { Dashboard.hideLoadingMsg(); });
+                });
+
+                document.querySelector('#BingebaseConfigPage').addEventListener('pagehide', function () {
+                    clearTimeout(timer);
+                });
+
+                document.querySelector('#bbUsers').addEventListener('click', function (e) {
+                    var page = document.querySelector('#BingebaseConfigPage');
+                    var button = e.target.closest('button');
+                    var row = e.target.closest('[data-user]');
+                    if (!button || !row) { return; }
+                    var userId = row.getAttribute('data-user');
+                    var action = button.classList.contains('bbLink') ? api('POST', 'Users/' + userId + '/Link')
+                        : button.classList.contains('bbUnlink') ? api('DELETE', 'Users/' + userId + '/Link')
+                        : button.classList.contains('bbImport') ? api('POST', 'Users/' + userId + '/Import')
+                        : null;
+                    if (action) {
+                        button.disabled = true;
+                        action.then(function () { return refresh(page); }, function () { return refresh(page); });
+                    }
+                });
+
+                document.querySelector('#BingebaseConfigForm').addEventListener('submit', function (e) {
+                    e.preventDefault();
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                        config.PauseSync = document.querySelector('#bbPauseSync').checked;
+                        config.ServerUrl = document.querySelector('#bbServerUrl').value.trim();
+                        return ApiClient.updatePluginConfiguration(pluginId, config);
+                    }).then(function (result) {
+                        Dashboard.processPluginConfigurationUpdateResult(result);
+                    });
+                    return false;
+                });
+            })();
+        </script>
+    </div>
+</body>
+</html>

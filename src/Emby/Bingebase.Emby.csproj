@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- As Emby's plugin templates: one netstandard2.0 DLL that runs on every Emby platform. -->
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>Bingebase.Emby</RootNamespace>
+    <AssemblyName>Bingebase.Emby</AssemblyName>
+    <AssemblyVersion>$(BingebasePluginVersion)</AssemblyVersion>
+    <FileVersion>$(BingebasePluginVersion)</FileVersion>
+    <Version>$(BingebasePluginVersion)</Version>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Emby's assemblies come from the server at run time: compile against them only, ship none. -->
+    <PackageReference Include="MediaBrowser.Server.Core" Version="$(EmbyPackageVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <!-- Span and Memory types in Emby's signatures; the server's .NET runtime has them. -->
+    <PackageReference Include="System.Memory" Version="4.6.0">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The shared core, compiled into this assembly (one DLL to install). -->
+    <Compile Include="..\Core\**\*.cs" Exclude="..\Core\obj\**;..\Core\bin\**" LinkBase="Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="Configuration\bingebase.html;Configuration\bingebase.js" />
+    <EmbeddedResource Include="Configuration\bingebase.html" />
+    <EmbeddedResource Include="Configuration\bingebase.js" />
+  </ItemGroup>
+
+</Project>
