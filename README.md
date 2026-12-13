@@ -4,7 +4,7 @@ Adds the plays of your Jellyfin or Emby users to their own Bingebase accounts, a
 Bingebase what is playing right now. Both plugins share one core, so they send the same things in
 the same way.
 
-Version 1.1.0.1. Jellyfin installs it from the Bingebase plugin repository; Emby takes one file.
+Version 1.2.0.0. Jellyfin installs it from the Bingebase plugin repository; Emby takes one file.
 
 ## Requirements
 
@@ -24,7 +24,7 @@ Version 1.1.0.1. Jellyfin installs it from the Bingebase plugin repository; Emby
 
 By hand instead: stop Jellyfin, unpack the `bingebase_<version>.zip` of a release into a folder
 named `Bingebase_<version>` inside Jellyfin's `plugins` folder (for example
-`/var/lib/jellyfin/plugins/Bingebase_1.1.0.1/`), then start Jellyfin.
+`/var/lib/jellyfin/plugins/Bingebase_1.2.0.0/`), then start Jellyfin.
 
 **Emby**
 
@@ -52,7 +52,8 @@ removed. If a link is removed on the Bingebase side, the row asks you to link ag
 
 The page also has "Pause sending to Bingebase" (nothing is captured or sent while it is on; plays
 already waiting are kept). The scheduled task "Send plays to Bingebase" runs every 6 hours by
-default; **Send plays now** on a user's row runs it for that user at once.
+default; **Send plays now** on a user's row runs it for that user at once. A run that a server
+restart cut off goes on by itself about 30 seconds after the server has started.
 
 ## Already using the Webhook plugin?
 
@@ -87,6 +88,78 @@ Only for linked users, only movies and episodes:
 Nothing else is read or sent: no file paths, no other users, no passwords. All times are sent in
 UTC.
 
+## Two-way sync (Bingebase PRO, beta)
+
+Two-way sync is a beta, offered to Bingebase PRO accounts. It works the other way round: what a
+linked user watched on Bingebase (in the apps, on the website, from another server) is marked
+played for that user on this server.
+
+**Two switches, both needed.** On Bingebase, the account allows two-way sync for this link. On
+this server, an admin turns on "Mark Bingebase watches as played here" in the user's "Two-way sync"
+block on the plugin page. The server switch is off for every user until an admin turns it on;
+linking or re-linking never turns it on, and a new link starts with it off again. The block shows
+only when Bingebase offers two-way sync for the link. When the account needs Bingebase PRO the
+block says "Two-way sync needs Bingebase PRO." with a link (both links come with the heartbeat); when the account has not allowed it
+yet, "Allow it on Bingebase first." In both cases nothing is marked, and everything else (plays,
+marks, import, the link) goes on as before.
+
+**The first sync is a dry run.** Turning the switch on reads the whole Bingebase history without
+changing anything and shows what it would do: "N items are watched on Bingebase but not marked
+here: X movies and Y episodes. K watched titles are not in this library.", with a few examples by
+name. Only Apply marks them; Cancel turns the switch off again. After that, new watches are pulled
+every few minutes and marked as they come.
+
+**How items are found.** By TMDB, IMDb and TVDB ids only, never by title. A movie by its ids; an
+episode through its series' ids, then its own ids, else its season and episode number. Every copy
+of an item is marked (several versions, the same film in two libraries). Titles the library does
+not hold are counted, never named. Episodes whose own ids this library has under a series with
+other ids are counted apart ("held here under a series whose ids differ from Bingebase's: check
+that series' TMDB or TVDB id"), so a series identified differently here shows up.
+
+**What is never done.**
+
+- Bingebase never marks anything unplayed here. Only "Undo the first sync" (below) does, and only
+  for items the first sync marked.
+- An item that is already played is left as it is: its play count and last played date stay.
+  An unplayed item becomes played with a play count of 1 (or the count it had) and the Bingebase
+  watch date as its last played date when it has none. When the title was watched more than once,
+  the item ends with the last watch's date; a later watch moves only a date the plugin wrote itself.
+- A partly watched item that gets marked loses its resume position and leaves Continue Watching,
+  as when a person marks it played. Undo puts the position back.
+- The plugin's own marks are never sent back to Bingebase: not as marks, and not by "Send plays
+  to Bingebase" (the catch-up) or the first import. Those leave out every item still exactly as
+  two-way sync marked it. A person's later play of the item changes its count or date, and is sent.
+- A manual "played" on an item still exactly as two-way sync left it is not sent, because Bingebase
+  already holds that watch.
+- Nothing is read for other users, and nothing runs while sync is paused on the plugin page.
+- An item in a library the user cannot see is never marked: the plugin checks each item for the
+  user before it marks it.
+- A large first sync takes a while on purpose: the plugin writes 25 items, then pauses at least
+  half a second (as long as the batch took, on a slow server). 16,000 marks took about 7 to 8
+  minutes on a test server.
+- Apply and Undo wait while the server scans or refreshes its libraries; the block then says
+  "Waiting for the library scan to finish." Turning the switch off ends the wait. After two hours of
+  waiting Apply stops for now, keeps what it marked, and goes on by itself 15 minutes later; Undo
+  stops with what it put back kept, and stays offered for the rest.
+
+**Undo the first sync.** For 30 days after Apply the block offers "Undo the first sync". It marks
+unplayed again only the items the first sync marked, and only those still exactly as it left them
+(still played, same play count and date, no resume position). An item someone played, started again
+or changed since is left alone. This holds even when the user lost access to the item's library
+since: Undo only takes back the plugin's own marks. Undo puts back the item's play count, date and resume position as
+they were before the first sync.
+Undo asks for a second press. After 30 days the record of the first sync is deleted and Undo is
+gone.
+
+The work runs in the background in small batches, stops on server shutdown, unlink or switch off,
+and resumes after a restart where it stopped. Clients show the new played marks within a second or
+so. One log line per run, with counts only:
+
+```
+two-way dry run for server user 7a43c316...: 1209 watches read in 2 pages; would mark 2 movies and 2 episodes (4 items); 2 already played, 1203 not in the library, 0 without ids
+two-way first sync for server user 7a43c316...: 1209 watches read in 2 pages; marked 2 movies and 2 episodes (4 items); ...; cursor saved
+```
+
 ## Following a play in the server log
 
 The plugin writes one line per captured play or mark and one per request it sends, with server ids,
@@ -117,6 +190,12 @@ Paths are inside the server's `plugins/configurations` folder.
 - `Bingebase/outbox.json`: plays and marks waiting to be sent. Every play is saved here before it
   is sent, so a network outage or a restart loses nothing. Live events are kept 10 minutes at most,
   plays and marks 30 days.
+- `Bingebase/twoway.json`: two-way sync per user: the server switch, where the last pull stopped,
+  the dry run counts and a few example names from this library.
+- `Bingebase/twoway-journal.jsonl`: every played mark two-way sync made (server item and user id,
+  the state before and after, the time), one line per change, kept 30 days for Undo, then deleted.
+  A mark's line is on disk before the mark is written; when it cannot be written, the batch is not
+  written either, and the page shows the problem.
 
 Tokens never appear in the server log.
 

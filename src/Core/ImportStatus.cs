@@ -128,6 +128,9 @@ namespace Bingebase.MediaServers.Core
         private readonly IClock _clock;
         private readonly ICoreLogger _log;
         private readonly Func<bool> _isPaused;
+        // When this coordinator was made, at the server's start: a run begun after it (a link made
+        // since) was not cut off by a restart.
+        private readonly DateTime _createdAtUtc;
         private int _resumed;
 
         /// <param name="fromBingebase">Two-way sync's check (<see cref="TwoWayService.IsOwnImportItem"/>): items it says came from Bingebase are not sent.</param>
@@ -151,6 +154,7 @@ namespace Bingebase.MediaServers.Core
             _clock = clock ?? SystemClock.Instance;
             _log = new RedactingLogger(log ?? NullCoreLogger.Instance);
             _isPaused = isPaused ?? (() => false);
+            _createdAtUtc = _clock.UtcNow;
         }
 
         /// <summary>True from <see cref="Start"/> (or a scheduled run) until the run has ended.</summary>
@@ -197,7 +201,9 @@ namespace Bingebase.MediaServers.Core
 
         /// <summary>
         /// Once, after the server has started: starts the import in the background for every linked user
-        /// whose run a restart cut off (a batch sent and not yet confirmed, or a run begun and not ended).
+        /// whose run a restart cut off (a batch sent and not yet confirmed, or a run begun and not ended,
+        /// before this start). A run begun since the start (a user linked in the meantime, whose first
+        /// import is going) was not cut off: it is neither resumed nor reported.
         /// The scheduled catch-up would otherwise pick it up only at its next start (6 hours by default).
         /// The one-run-per-user guard holds: a run already going is not started twice. Later calls, and a
         /// call while sync is paused, start nothing (the scheduled catch-up then resumes the run).
@@ -213,7 +219,8 @@ namespace Bingebase.MediaServers.Core
             var users = new List<string>();
             foreach (var link in _links.Linked())
             {
-                if (link.PendingBatchId != null || link.RunStartedAtUtc != null)
+                var unfinished = link.PendingBatchId != null || link.RunStartedAtUtc != null;
+                if (unfinished && !(link.RunStartedAtUtc > _createdAtUtc))
                 {
                     users.Add(link.ServerUserId);
                 }

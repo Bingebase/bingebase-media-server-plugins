@@ -33,6 +33,7 @@ src/Emby/            the Emby host (netstandard2.0, MediaBrowser.Server.Core as 
   Api/BingebaseService.cs (IService routes, admin only, same JSON as the Jellyfin controller)
   Configuration/bingebase.html + bingebase.js (Emby's view + AMD controller)
 tests/Core.Tests/    xunit tests of the core against a fake HTTP handler, plus EmbyMapping.cs
+assets/              bingebase.png (the plugin's picture in Jellyfin's catalog)
 scripts/             build.sh, release.sh, run-local-jellyfin.sh
 ```
 
@@ -63,8 +64,42 @@ Emby 4.10 runs it on its bundled .NET 6. Emby ids: users and items as Emby's API
 ## The server contract
 
 The source of truth for every request and answer is the contract document of the Bingebase
-server (contract version 1; the server also speaks 2, which adds two-way sync). `src/Core/Wire.cs`
-holds every wire detail of it. The plugin sends `X-Bingebase-Contract: 1` on every call.
+server (contract version 2, which adds two-way sync; the server still accepts 1). `src/Core/Wire.cs`
+holds every wire detail of it. The plugin sends `X-Bingebase-Contract: 2` on every call; the server
+sends `two_way` in the heartbeat and link answers only to contract 2, with `two_way_pro_url`
+(needs_pro) or `two_way_allow_url` (not_allowed) beside it. A blocked plugin makes no GET /changes
+call; a blocked answer from /changes is still handled (as a fallback) and keeps the cursor.
+
+Two-way sync lives in the core: `TwoWaySync.cs` (the runs and the page actions behind
+`ITwoWayHost`, which each server implements in `JellyfinTwoWayHost.cs` and `EmbyTwoWayHost.cs`),
+`TwoWayMatching.cs` (the one-pass library index), `TwoWayStore.cs`, `TwoWayJournal.cs`,
+`OwnWrites.cs` (the echo guard the UserDataSaved listeners check first) and `TwoWayView.cs` (the
+page's words, shared by both pages).
+
+The echo guard. Both servers raise UserDataSaved inline while the plugin writes, with the same
+"toggle played" reason as a person's click. Just before each write the plugin registers the user,
+the item AND the exact value it writes (played, play count, last played date); the listeners ask
+the guard first, for "toggle played" saves only, with the value the event carries, and drop the
+event only on an exact match, once. The plugin's own event arrives inline and uses its entry up
+before the write returns, so a person's click right after (on the same item or another) finds
+nothing and is sent, even when it leaves the same value: on both servers marking an already played
+item played changes neither its count nor its date (seen on test servers: the person marked
+the same item 29 ms after the plugin's write on Jellyfin and 7 ms after on Emby, leaving the same
+count and date, and that mark reached Bingebase while the plugin's own write did not). An entry also expires after 10 seconds. What can
+still be lost: only if a server ever raised the plugin's event late, a person's save of exactly the
+same value on the same item within those 10 seconds would be taken for the plugin's.
+
+The journal (`twoway-journal.jsonl`) is append-only: one JSON line per change (`put` or `del`, the
+whole entry each time), flushed before the call returns. A batch's `put` lines are written before
+its marks; when that fails (`JournalWriteException`) the batch is not run and the run stops with a
+problem on the page, the cursor before the page. The file is rewritten (atomically) only to compact
+it: when entries older than 30 days go, and when superseded lines outnumber the live ones. A line cut
+short by a crash is skipped on load, and the next append starts with a newline when the file does
+not end in one, so the cut line cannot swallow the next one.
+
+The catch-up and the first import ask `TwoWayService.IsOwnImportItem` for each played item: an item
+whose played state (count, date) is exactly what the plugin's latest journal entry left is not sent,
+because its play came from Bingebase.
 
 ## Release
 
@@ -75,8 +110,9 @@ holds every wire detail of it. The plugin sends `X-Bingebase-Contract: 1` on eve
    release is published in: it is written into each version's address). It builds both plugins and writes
    `artifacts/release/v<version>/`: `bingebase_<version>.zip`, `manifest.json` (this version first,
    then the earlier ones, each pointing at the zip of its own release, with its MD5, targetAbi and
-   time), `Bingebase.Emby.dll` and `SHA256SUMS`.
-3. Tag `v<version>` and attach the four files to the GitHub release of that tag.
+   time, and the catalog picture's address), `Bingebase.Emby.dll`, `bingebase.png` (the catalog
+   picture, from `assets/bingebase.png`) and `SHA256SUMS`.
+3. Tag `v<version>` and attach the five files to the GitHub release of that tag.
 
 Jellyfin servers read `https://bingebase.com/jellyfin/manifest.json` and Emby users download
 `https://bingebase.com/emby/Bingebase.Emby.dll`; the Bingebase website redirects both to the files

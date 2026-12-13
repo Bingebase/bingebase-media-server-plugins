@@ -12,7 +12,7 @@
     <Copyright>Bingebase. Licensed under GPL-3.0.</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <!-- The plugin version: four parts, as Jellyfin and Emby expect. -->
-    <BingebasePluginVersion>1.1.0.1</BingebasePluginVersion>
+    <BingebasePluginVersion>1.2.0.0</BingebasePluginVersion>
     <!--
       The Jellyfin server line the plugin is built against (Jellyfin.Controller / Jellyfin.Model).
       Changing it is one edit here plus targetAbi in src/Jellyfin/build.yaml and meta.json.

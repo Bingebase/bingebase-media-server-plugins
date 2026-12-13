@@ -204,6 +204,21 @@ public class ImportCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void A_run_begun_after_the_start_is_not_taken_for_one_a_restart_cut_off()
+    {
+        // A user linked shortly after the server started: the first import is going when the
+        // start-up check comes (30 seconds after start on Emby). It was not cut off by a restart.
+        var links = Make.LinkedStore(_dir.Path, _clock);
+        var log = new MemoryLogger();
+        var coordinator = new ImportCoordinator((_, _) => throw new InvalidOperationException("must not run"), _ => Task.CompletedTask, links, _clock, log);
+        _clock.Advance(TimeSpan.FromSeconds(26));
+        links.Update(Make.UserId, l => { l.RunStartedAtUtc = _clock.UtcNow; l.PendingBatchId = "batch-1"; });
+
+        Assert.Empty(coordinator.ResumeUnfinishedOnce());
+        Assert.DoesNotContain(log.Lines, line => line.Contains("cut off by a restart"));
+    }
+
+    [Fact]
     public void While_sync_is_paused_start_up_resumes_nothing()
     {
         var links = Make.LinkedStore(_dir.Path, _clock);

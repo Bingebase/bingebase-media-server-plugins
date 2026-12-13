@@ -4,7 +4,9 @@
 #   bingebase_<version>.zip   the Jellyfin plugin (what the repository manifest points at)
 #   manifest.json             the Jellyfin plugin repository manifest (every published version)
 #   Bingebase.Emby.dll        the Emby plugin (one file, copied into Emby's plugins folder)
-#   SHA256SUMS                checksums of the three files above
+#   bingebase.png             the plugin's picture in Jellyfin's catalog (the manifest's imageUrl
+#                             points at the copy in this release; assets/bingebase.png, 1280 x 720)
+#   SHA256SUMS                checksums of the four files above
 #
 # Jellyfin servers read the manifest at https://bingebase.com/jellyfin/manifest.json, which the
 # Bingebase website redirects to the manifest.json of the latest release. Each version in it points
@@ -32,6 +34,7 @@ OUT="artifacts/release/v${VERSION}"
 rm -rf "$OUT" && mkdir -p "$OUT"
 cp "artifacts/jellyfin/bingebase_${VERSION}.zip" "$OUT/"
 cp artifacts/emby/Bingebase.Emby.dll "$OUT/"
+cp assets/bingebase.png "$OUT/"
 
 python3 -I - "$OUT" "$VERSION" "$SOURCE_BASE" "$PREVIOUS" <<'PY'
 import hashlib, json, re, sys, datetime
@@ -78,7 +81,8 @@ manifest = [{
     "description": folded("description"),
     "owner": field("owner"),
     "category": field("category"),
-    "imageUrl": "",
+    # The picture of this release: a release asset never moves once published.
+    "imageUrl": source_base.rstrip("/") + "/v" + version + "/bingebase.png",
     # Newest first, as Jellyfin lists them.
     "versions": [entry] + versions,
 }]
@@ -87,7 +91,7 @@ with open(out + "/manifest.json", "w", encoding="utf-8") as f:
     f.write("\n")
 
 with open(out + "/SHA256SUMS", "w", encoding="utf-8") as f:
-    for name in (zip_name, "manifest.json", "Bingebase.Emby.dll"):
+    for name in (zip_name, "manifest.json", "Bingebase.Emby.dll", "bingebase.png"):
         f.write(hashlib.sha256(open(out + "/" + name, "rb").read()).hexdigest() + "  " + name + "\n")
 PY
 
